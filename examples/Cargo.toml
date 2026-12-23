@@ -8,10 +8,6 @@ clap = { version = "4", features = ["derive"] }
 opencascade = { version = "0.3", path = "../crates/opencascade", default-features = false }
 glam = { version = "0.24", features = ["bytemuck"] }
 
-[features]
-default = ["builtin"]
-builtin = ["opencascade/builtin"]
-
 [lib]
 name = "examples"
 path = "src/lib.rs"

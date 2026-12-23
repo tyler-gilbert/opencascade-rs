@@ -28,6 +28,13 @@ impl Face {
         Self { inner }
     }
 
+    /// Returns whether the underlying support surface is exactly a plane.
+    /// Trimmed or other analytic surfaces are not treated as planar.
+    pub fn is_planar(&self) -> bool {
+        let surface = ffi::b_rep::BRep_Tool_Surface(&self.inner);
+        ffi::standard::type_name(ffi::geom::DynamicType(&surface)) == "Geom_Plane"
+    }
+
     fn from_make_face(
         make_face: UniquePtr<ffi::b_rep_builder_api::BRepBuilderAPI_MakeFace>,
     ) -> Self {

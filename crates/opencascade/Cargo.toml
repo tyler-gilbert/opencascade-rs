@@ -15,5 +15,5 @@ opencascade-kicad-parser = { version = "0.3", path = "../kicad-parser" }
 thiserror = "1"
 
 [features]
-default = ["builtin"]
-builtin = ["opencascade-sys/builtin"]
+default = []
+ordo-runtime-identity = ["opencascade-sys/ordo-runtime-identity"]

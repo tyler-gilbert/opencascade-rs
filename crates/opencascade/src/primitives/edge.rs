@@ -1,5 +1,6 @@
-use super::make_vec;
+use super::{make_vec, Shape};
 use crate::primitives::{make_axis_2, make_point};
+use crate::Error;
 use cxx::UniquePtr;
 use glam::{dvec3, DVec3};
 use opencascade_sys as ffi;
@@ -168,6 +169,32 @@ impl Edge {
     }
 
     pub fn tangent_arc(_p1: DVec3, _tangent: DVec3, _p3: DVec3) {}
+
+    /// Returns the exact linear measure of this edge in the model's length unit.
+    pub fn length(&self) -> Result<f64, Error> {
+        let shape = Shape::from(self);
+        let mut properties = ffi::g_prop::GProps_new();
+        ffi::b_rep_g_prop::BRepGProp::LinearProperties(
+            &shape.inner,
+            properties.pin_mut(),
+            false,
+            false,
+        );
+        let length = properties.Mass();
+        if length.is_finite() && length > 0.0 {
+            Ok(length)
+        } else {
+            Err(Error::InvalidMeasurement)
+        }
+    }
+
+    /// Returns whether two iterator results refer to the same topological edge,
+    /// ignoring a reversed edge orientation from an adjacent face.
+    pub fn is_same_edge(&self, other: &Self) -> bool {
+        let self_shape = Shape::from(self);
+        let other_shape = Shape::from(other);
+        self_shape.inner.IsSame(&other_shape.inner)
+    }
 
     pub fn edge_type(&self) -> EdgeType {
         let curve = ffi::b_rep_adaptor::BRepAdaptor_Curve_new(&self.inner);

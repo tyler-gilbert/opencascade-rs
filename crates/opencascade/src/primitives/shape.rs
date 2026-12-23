@@ -447,6 +447,245 @@ impl Shape {
         self.inner.ShapeType().into()
     }
 
+    pub fn is_null(&self) -> bool {
+        self.inner.IsNull()
+    }
+
+    /// Counts solid subshapes without exposing OCCT topology handles.
+    pub fn solid_count(&self) -> usize {
+        if self.is_null() {
+            return 0;
+        }
+        if self.shape_type() == ShapeType::Solid {
+            return 1;
+        }
+
+        let mut explorer = ffi::top_exp::TopExp_Explorer_new(
+            &self.inner,
+            ffi::top_abs::TopAbs_ShapeEnum::TopAbs_SOLID,
+        );
+        let mut count = 0;
+        while explorer.More() {
+            count += 1;
+            explorer.pin_mut().Next();
+        }
+        count
+    }
+
+    /// Returns whether this shape contains no topological vertices.
+    pub fn is_empty(&self) -> bool {
+        if self.is_null() {
+            return true;
+        }
+        if self.shape_type() == ShapeType::Vertex {
+            return false;
+        }
+        let explorer = ffi::top_exp::TopExp_Explorer_new(
+            &self.inner,
+            ffi::top_abs::TopAbs_ShapeEnum::TopAbs_VERTEX,
+        );
+        !explorer.More()
+    }
+
+    /// Checks shape validity using OCCT's BRepCheck_Analyzer.
+    pub fn is_valid(&self) -> bool {
+        if self.is_null() {
+            return false;
+        }
+        let analyzer = ffi::b_rep_check::BRepCheck_Analyzer_new(&self.inner, true);
+        analyzer.IsValid()
+    }
+
+    /// Returns the aggregate volume in the model's cubic units.
+    pub fn volume(&self) -> Result<f64, Error> {
+        let mut properties = ffi::g_prop::GProps_new();
+        ffi::b_rep_g_prop::BRepGProp::VolumeProperties(
+            &self.inner,
+            properties.pin_mut(),
+            true,
+            false,
+            false,
+        );
+        let volume = properties.Mass().abs();
+        if volume.is_finite() {
+            Ok(volume)
+        } else {
+            Err(Error::InvalidMeasurement)
+        }
+    }
+
+    /// Returns aggregate boundary surface area in the model's squared units.
+    pub fn surface_area(&self) -> Result<f64, Error> {
+        let mut properties = ffi::g_prop::GProps_new();
+        ffi::b_rep_g_prop::BRepGProp::SurfaceProperties(
+            &self.inner,
+            properties.pin_mut(),
+            false,
+            false,
+        );
+        let area = properties.Mass().abs();
+        if area.is_finite() {
+            Ok(area)
+        } else {
+            Err(Error::InvalidMeasurement)
+        }
+    }
+
+    /// Constructs a checked axis-aligned box with its minimum corner at `origin`.
+    pub fn try_box_with_dimensions(origin: DVec3, dimensions: DVec3) -> Result<Self, Error> {
+        if origin.to_array().iter().any(|value| !value.is_finite())
+            || dimensions.to_array().iter().any(|value| !value.is_finite() || *value <= 0.0)
+        {
+            return Err(Error::ShapeConstructionFailed("box input"));
+        }
+        let mut builder = ffi::b_rep_prim_api::BRepPrimAPI_MakeBox_new(
+            &make_point(origin),
+            dimensions.x,
+            dimensions.y,
+            dimensions.z,
+        );
+        builder.pin_mut().Build(&ffi::message::Message_ProgressRange_new());
+        if !builder.IsDone() {
+            return Err(Error::ShapeConstructionFailed("box"));
+        }
+        let shape = Self::from_shape(builder.pin_mut().Shape());
+        if shape.is_valid() {
+            Ok(shape)
+        } else {
+            Err(Error::InvalidShape)
+        }
+    }
+
+    /// Constructs a checked cylinder beginning at `base` and extending along `axis`.
+    pub fn try_cylinder(base: DVec3, radius: f64, axis: DVec3, height: f64) -> Result<Self, Error> {
+        let axis_length = axis.x.hypot(axis.y).hypot(axis.z);
+        if base.to_array().iter().any(|value| !value.is_finite())
+            || !radius.is_finite()
+            || radius <= 0.0
+            || !height.is_finite()
+            || height <= 0.0
+            || axis.to_array().iter().any(|value| !value.is_finite())
+            || !axis_length.is_finite()
+            || axis_length == 0.0
+        {
+            return Err(Error::ShapeConstructionFailed("cylinder input"));
+        }
+        let mut builder = ffi::b_rep_prim_api::BRepPrimAPI_MakeCylinder_new(
+            &make_axis_2(base, axis),
+            radius,
+            height,
+        );
+        builder.pin_mut().Build(&ffi::message::Message_ProgressRange_new());
+        if !builder.IsDone() {
+            return Err(Error::ShapeConstructionFailed("cylinder"));
+        }
+        let shape = Self::from_shape(builder.pin_mut().Shape());
+        if shape.is_valid() {
+            Ok(shape)
+        } else {
+            Err(Error::InvalidShape)
+        }
+    }
+
+    /// Builds a face from a closed polygon and extrudes it by `direction`.
+    pub fn try_extrude_polygon(
+        points: impl IntoIterator<Item = DVec3>,
+        direction: DVec3,
+    ) -> Result<Self, Error> {
+        let points = points.into_iter().collect::<Vec<_>>();
+        let direction_length = direction.x.hypot(direction.y).hypot(direction.z);
+        if points.len() < 3
+            || points.iter().any(|point| point.to_array().iter().any(|value| !value.is_finite()))
+            || direction.to_array().iter().any(|value| !value.is_finite())
+            || !direction_length.is_finite()
+            || direction_length == 0.0
+        {
+            return Err(Error::ShapeConstructionFailed("polygon extrusion input"));
+        }
+        let wire = Wire::from_ordered_points(points)
+            .map_err(|_| Error::ShapeConstructionFailed("polygon wire"))?;
+        let face = Face::from_wire(&wire);
+        let face_shape: Shape = face.into();
+        if !face_shape.is_valid() {
+            return Err(Error::ShapeConstructionFailed("polygon face"));
+        }
+        let prism_vector = make_vec(direction);
+        let mut builder = ffi::b_rep_prim_api::BRepPrimAPI_MakePrism_new(
+            &face_shape.inner,
+            &prism_vector,
+            false,
+            true,
+        );
+        builder.pin_mut().Build(&ffi::message::Message_ProgressRange_new());
+        if !builder.IsDone() {
+            return Err(Error::ShapeConstructionFailed("polygon extrusion"));
+        }
+        let shape = Self::from_shape(builder.pin_mut().Shape());
+        if shape.is_valid() {
+            Ok(shape)
+        } else {
+            Err(Error::InvalidShape)
+        }
+    }
+
+    /// Applies a checked constant-radius fillet to the supplied edges.
+    pub fn try_fillet_edges<T: AsRef<Edge>>(
+        &self,
+        radius: f64,
+        edges: impl IntoIterator<Item = T>,
+    ) -> Result<Self, Error> {
+        if !radius.is_finite() || radius <= 0.0 || !self.is_valid() {
+            return Err(Error::ShapeConstructionFailed("fillet input"));
+        }
+        let edges = edges.into_iter().collect::<Vec<_>>();
+        if edges.is_empty() {
+            return Err(Error::ShapeConstructionFailed("fillet edges"));
+        }
+
+        let mut builder = ffi::b_rep_fillet_api::BRepFilletAPI_MakeFillet_new(&self.inner);
+        for edge in &edges {
+            builder.pin_mut().add_edge(radius, &edge.as_ref().inner);
+        }
+        builder.pin_mut().Build(&ffi::message::Message_ProgressRange_new());
+        if !builder.IsDone() {
+            return Err(Error::ShapeConstructionFailed("fillet"));
+        }
+        let shape = Self::from_shape(builder.pin_mut().Shape());
+        if !shape.is_valid() || shape.inner.IsSame(&self.inner) {
+            return Err(Error::ShapeConstructionFailed("fillet result"));
+        }
+        Ok(shape)
+    }
+
+    /// Applies a checked symmetric chamfer to the supplied edges.
+    pub fn try_chamfer_edges<T: AsRef<Edge>>(
+        &self,
+        distance: f64,
+        edges: impl IntoIterator<Item = T>,
+    ) -> Result<Self, Error> {
+        if !distance.is_finite() || distance <= 0.0 || !self.is_valid() {
+            return Err(Error::ShapeConstructionFailed("chamfer input"));
+        }
+        let edges = edges.into_iter().collect::<Vec<_>>();
+        if edges.is_empty() {
+            return Err(Error::ShapeConstructionFailed("chamfer edges"));
+        }
+
+        let mut builder = ffi::b_rep_fillet_api::BRepFilletAPI_MakeChamfer_new(&self.inner);
+        for edge in &edges {
+            builder.pin_mut().add_edge(distance, &edge.as_ref().inner);
+        }
+        builder.pin_mut().Build(&ffi::message::Message_ProgressRange_new());
+        if !builder.IsDone() {
+            return Err(Error::ShapeConstructionFailed("chamfer"));
+        }
+        let shape = Self::from_shape(builder.pin_mut().Shape());
+        if !shape.is_valid() || shape.inner.IsSame(&self.inner) {
+            return Err(Error::ShapeConstructionFailed("chamfer result"));
+        }
+        Ok(shape)
+    }
+
     #[must_use]
     pub fn fillet_edge(&self, radius: f64, edge: &Edge) -> Self {
         self.fillet_edges(radius, [edge])
@@ -560,6 +799,9 @@ impl Shape {
             return Err(Error::StepReadFailed);
         }
 
+        // OCCT's transfer unit is expressed in millimeters, matching the
+        // wrapper's model coordinates and ordo-cad's canonical unit.
+        reader.pin_mut().SetSystemLengthUnit(1.0);
         reader.pin_mut().TransferRoots(&ffi::message::Message_ProgressRange_new());
 
         let inner = ffi::step_control::one_shape_step(&reader);
@@ -579,7 +821,8 @@ impl Shape {
         let mut count = 0;
 
         for shape in shapes {
-            let status = ffi::step_control::transfer_shape(writer.pin_mut(), &shape.as_ref().inner);
+            let status =
+                ffi::step_control::transfer_shape_mm(writer.pin_mut(), &shape.as_ref().inner);
 
             if status != ffi::if_select::IFSelect_ReturnStatus::IFSelect_RetDone {
                 return Err(Error::StepWriteTransferFailed);
@@ -686,6 +929,45 @@ impl Shape {
         } else {
             Ok(Self { inner })
         }
+    }
+
+    /// Performs a checked union. Disjoint solids may produce a compound result.
+    pub fn try_union(&self, other: &Shape) -> Result<Self, Error> {
+        if !self.is_valid() || !other.is_valid() {
+            return Err(Error::InvalidShape);
+        }
+        let mut operation = ffi::b_rep_algo_api::BRepAlgoAPI_Fuse_new(&self.inner, &other.inner);
+        operation.pin_mut().Build(&ffi::message::Message_ProgressRange_new());
+        if !operation.IsDone() {
+            return Err(Error::BooleanOperationFailed("union"));
+        }
+        Ok(Self::from_shape(operation.pin_mut().Shape()))
+    }
+
+    /// Performs a checked subtraction (`self - other`).
+    pub fn try_subtract(&self, other: &Shape) -> Result<Self, Error> {
+        if !self.is_valid() || !other.is_valid() {
+            return Err(Error::InvalidShape);
+        }
+        let mut operation = ffi::b_rep_algo_api::BRepAlgoAPI_Cut_new(&self.inner, &other.inner);
+        operation.pin_mut().Build(&ffi::message::Message_ProgressRange_new());
+        if !operation.IsDone() {
+            return Err(Error::BooleanOperationFailed("cut"));
+        }
+        Ok(Self::from_shape(operation.pin_mut().Shape()))
+    }
+
+    /// Performs a checked intersection.
+    pub fn try_intersect(&self, other: &Shape) -> Result<Self, Error> {
+        if !self.is_valid() || !other.is_valid() {
+            return Err(Error::InvalidShape);
+        }
+        let mut operation = ffi::b_rep_algo_api::BRepAlgoAPI_Common_new(&self.inner, &other.inner);
+        operation.pin_mut().Build(&ffi::message::Message_ProgressRange_new());
+        if !operation.IsDone() {
+            return Err(Error::BooleanOperationFailed("intersection"));
+        }
+        Ok(Self::from_shape(operation.pin_mut().Shape()))
     }
 
     #[must_use]
@@ -823,6 +1105,29 @@ impl Shape {
         results
     }
 
+    fn try_with_transform(
+        &self,
+        configure: impl FnOnce(Pin<&mut ffi::gp::gp_Trsf>),
+    ) -> Result<Self, Error> {
+        if !self.is_valid() {
+            return Err(Error::InvalidShape);
+        }
+        let mut transform = ffi::gp::new_transform();
+        configure(transform.pin_mut());
+        let mut brep =
+            ffi::b_rep_builder_api::BRepBuilderAPI_Transform_new(&self.inner, &transform, true);
+        brep.pin_mut().Build(&ffi::message::Message_ProgressRange_new());
+        if !brep.IsDone() {
+            return Err(Error::TransformFailed);
+        }
+        let shape = Self::from_shape(brep.pin_mut().Shape());
+        if shape.is_valid() {
+            Ok(shape)
+        } else {
+            Err(Error::InvalidShape)
+        }
+    }
+
     /// Create a transformed copy of this shape using a `gp_Trsf` configured by `configure`.
     fn with_transform(&self, configure: impl FnOnce(Pin<&mut ffi::gp::gp_Trsf>)) -> Self {
         let mut transform = ffi::gp::new_transform();
@@ -830,6 +1135,33 @@ impl Shape {
         let mut brep =
             ffi::b_rep_builder_api::BRepBuilderAPI_Transform_new(&self.inner, &transform, true);
         Self::from_shape(brep.pin_mut().Shape())
+    }
+
+    /// Create a checked translated copy of this shape.
+    pub fn try_translated(&self, offset: DVec3) -> Result<Self, Error> {
+        if offset.to_array().iter().any(|value| !value.is_finite()) {
+            return Err(Error::TransformFailed);
+        }
+        self.try_with_transform(|trsf| {
+            let translation_vec = make_vec(offset);
+            trsf.set_translation_vec(&translation_vec);
+        })
+    }
+
+    /// Create a checked rotated copy of this shape about an axis through the origin.
+    pub fn try_rotated(&self, axis: DVec3, angle: f64) -> Result<Self, Error> {
+        let axis_length = axis.x.hypot(axis.y).hypot(axis.z);
+        if axis.to_array().iter().any(|value| !value.is_finite())
+            || !axis_length.is_finite()
+            || axis_length == 0.0
+            || !angle.is_finite()
+        {
+            return Err(Error::TransformFailed);
+        }
+        self.try_with_transform(|trsf| {
+            let axis_1 = make_axis_1(DVec3::ZERO, axis);
+            trsf.SetRotation(&axis_1, angle);
+        })
     }
 
     /// Create a translated copy of this shape.

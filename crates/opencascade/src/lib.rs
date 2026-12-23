@@ -11,6 +11,28 @@ pub mod workplane;
 mod law_function;
 mod make_pipe_shell;
 
+#[cfg(feature = "ordo-runtime-identity")]
+#[doc(hidden)]
+pub mod runtime_info {
+    pub use opencascade_sys::BuildMetadata;
+
+    pub fn linked_kernel_version() -> String {
+        opencascade_sys::runtime_identity::linked_kernel_version()
+    }
+
+    pub const fn build_metadata() -> BuildMetadata {
+        opencascade_sys::build_metadata()
+    }
+
+    pub const fn wrapper_identity() -> &'static str {
+        env!("CARGO_PKG_NAME")
+    }
+
+    pub const fn wrapper_version() -> &'static str {
+        env!("CARGO_PKG_VERSION")
+    }
+}
+
 #[derive(Error, Debug)]
 pub enum Error {
     #[error("failed to write STL file")]
@@ -39,4 +61,14 @@ pub enum Error {
     UntriangulatedFace,
     #[error("at least 2 points are required for creating a wire")]
     NotEnoughPoints,
+    #[error("OpenCascade could not construct {0}")]
+    ShapeConstructionFailed(&'static str),
+    #[error("OpenCascade could not complete the {0} boolean operation")]
+    BooleanOperationFailed(&'static str),
+    #[error("OpenCascade could not complete the shape transform")]
+    TransformFailed,
+    #[error("OpenCascade returned invalid geometry")]
+    InvalidShape,
+    #[error("OpenCascade returned an invalid measurement")]
+    InvalidMeasurement,
 }

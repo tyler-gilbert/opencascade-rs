@@ -21,7 +21,3 @@ wit-component = { version = "0.229", default-features = false }
 
 [build-dependencies]
 naga = { version = "24", features = ["wgsl-in"] }
-
-[features]
-default = ["builtin"]
-builtin = ["opencascade/builtin", "examples/builtin"]

@@ -20,13 +20,14 @@ mod inner {
             self: Pin<&mut STEPControl_Reader>,
             progress: &Message_ProgressRange,
         ) -> i32;
+        pub fn SetSystemLengthUnit(self: Pin<&mut STEPControl_Reader>, length_unit: f64);
         pub fn one_shape_step(reader: &STEPControl_Reader) -> UniquePtr<TopoDS_Shape>;
 
         type STEPControl_Writer;
         #[cxx_name = "construct_unique"]
         pub fn STEPControl_Writer_new() -> UniquePtr<STEPControl_Writer>;
         // TODO(bschwind) - Expose the full list of parameters here.
-        pub fn transfer_shape(
+        pub fn transfer_shape_mm(
             writer: Pin<&mut STEPControl_Writer>,
             shape: &TopoDS_Shape,
         ) -> IFSelect_ReturnStatus;

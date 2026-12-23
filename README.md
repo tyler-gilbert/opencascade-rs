@@ -43,23 +43,12 @@ There are other benefits:
 
 ## Building
 
-* The `OCCT` codebase is included as a git submodule. Clone the repo with the `--recursive` flag, or use `git submodule update --init` to fetch the submodule.
+* Install OpenCASCADE 7.8.x or later 7.x before building.
+* Set `DEP_OCCT_ROOT` to the OpenCASCADE installation prefix (the directory containing `include` and `lib`).
+* Set `DEP_OCCT_BUILD_LIBRARY_TYPE` to `Static` or `Shared`, matching the installed libraries.
 * `cargo build --release`
 
-### Using pre-installed OpenCASCADE
-
-If you have the `OCCT` library already installed via a package manager, you can dynamically link to it which will significantly decrease build times. By default, the `builtin` feature is enabled which means compiling OCCT from source. You can disable it via the command line:
-
-`cargo build --no-default-features`
-
-or by specifying `default-features = false` in your `Cargo.toml`:
-
-```
-[dependencies]
-opencascade = { version = "0.2", default-features = false }
-```
-
-NOTE: If you have installed `OCCT` manually you may need specify the path to it via the `DEP_OCCT_ROOT` environment variable. The specified root directory usually contains `include` and `lib` directories.
+The Rust bindings use the installation selected by these environment variables; OCCT is not built by Cargo. In the Ordo workspace, Spaces sets them for the `build/install` installation.
 
 ## Run Examples
 
