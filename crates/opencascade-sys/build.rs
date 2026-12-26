@@ -16,6 +16,7 @@ const OCCT_LIBS: &[&str] = &[
     "TKG3d",
     "TKTopAlgo",
     "TKGeomAlgo",
+    "TKHLR",
     "TKBRep",
     "TKPrim",
     "TKDESTEP",
@@ -111,6 +112,7 @@ fn main() {
         "src/gc.rs",
         "src/gc_pnts.rs",
         "src/gp.rs",
+        "src/hlr.rs",
         "src/if_select.rs",
         "src/iges_control.rs",
         "src/law.rs",
@@ -154,6 +156,7 @@ fn main() {
     for bridge in rust_bridges {
         println!("cargo:rerun-if-changed={bridge}");
     }
+    println!("cargo:rerun-if-changed=include/hlr.hxx");
     println!("cargo:rerun-if-changed=include/step_control.hxx");
     println!("cargo:rerun-if-changed=include/runtime_identity.hxx");
 }
